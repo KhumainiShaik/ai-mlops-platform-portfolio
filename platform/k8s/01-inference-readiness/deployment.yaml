@@ -1,0 +1,126 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-demo
+  labels:
+    name: ai-demo
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-api
+  namespace: ai-demo
+  labels:
+    app: inference-api
+    version: "1.0.0"
+    module: 01-inference-readiness
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: inference-api
+  template:
+    metadata:
+      labels:
+        app: inference-api
+        version: "1.0.0"
+      annotations:
+        # Prometheus scrape config
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+        prometheus.io/interval: "15s"
+    spec:
+      # Pod starts, but only accepts traffic after readiness probe passes
+      serviceAccountName: default
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      containers:
+        - name: inference-api
+          image: ai-inference-api:1.0.0
+          imagePullPolicy: IfNotPresent  # Use local image if available; pull only if missing
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: MODEL_VERSION
+              value: "simulated-v1"
+            # Failure drill: set to 120 to test /readyz while /healthz stays 200
+            - name: MODEL_WARMUP_SECONDS
+              value: "20"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          # Probe configuration
+          # Liveness: the process must be responsive (not stuck)
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              scheme: HTTP
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+            successThreshold: 1
+
+          # Readiness: the model must be loaded before traffic is sent.
+          # During MODEL_WARMUP_SECONDS, this probe will return 503.
+          # Kubernetes automatically removes the pod from the Service endpoint
+          # until readiness passes. This is the "inference readiness contract".
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+              scheme: HTTP
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6  # Mark unready after repeated failures; Kubernetes keeps probing.
+            successThreshold: 1
+
+          # Startup probe: gives the web process time to become responsive
+          # before liveness failures can restart the container. Readiness still
+          # owns traffic gating while the model warms up.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              scheme: HTTP
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 30  # 150 seconds total (5 * 30) to allow slow model load
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+      # Pod termination
+      terminationGracePeriodSeconds: 30

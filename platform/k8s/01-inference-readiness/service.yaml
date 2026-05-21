@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-api
+  namespace: ai-demo
+  labels:
+    app: inference-api
+    version: "0.1.0"
+    module: 01-inference-readiness
+spec:
+  type: ClusterIP
+  selector:
+    app: inference-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  # Session affinity: if one instance slow, sticky session routes to same pod
+  sessionAffinity: None
