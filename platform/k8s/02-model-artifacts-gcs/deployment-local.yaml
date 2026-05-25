@@ -1,0 +1,152 @@
+# Module 2: External Model Artifact and Metadata Contract
+# Local development variant — uses hostPath to simulate the GCS fetch.
+#
+# Prerequisites:
+#   1. Run: python scripts/create_fake_model.py
+#      This creates models/text-classifier/v1/model.joblib and updates sha256.
+#   2. Set hostPath.path to the absolute path of models/text-classifier/v1/ on your machine.
+#   3. kind load docker-image ai-inference-api:2.0.0  (if using kind)
+#
+# Apply:
+#   kubectl apply -f platform/k8s/02-model-artifacts-gcs/deployment-local.yaml
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-demo
+  labels:
+    name: ai-demo
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-api
+  namespace: ai-demo
+  labels:
+    app: inference-api
+    version: "2.0.0"
+    module: 02-model-artifacts-gcs
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: inference-api
+  template:
+    metadata:
+      labels:
+        app: inference-api
+        version: "2.0.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+        prometheus.io/interval: "15s"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      # initContainer: copies model files from hostPath → emptyDir /models
+      # In production (deployment-gcs.yaml) this is replaced by a gsutil fetch.
+      initContainers:
+        - name: fetch-model
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Copying model artifact from /model-source to /models ..."
+              cp /model-source/model.joblib /models/model.joblib
+              cp /model-source/metadata.yaml /models/metadata.yaml
+              echo "Files in /models after copy:"
+              ls -lh /models/
+              echo "initContainer complete."
+          volumeMounts:
+            - name: model-source    # hostPath: your local models/text-classifier/v1/
+              mountPath: /model-source
+              readOnly: true
+            - name: model-volume    # emptyDir: shared with main container
+              mountPath: /models
+
+      containers:
+        - name: inference-api
+          image: ai-inference-api:2.0.0
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: MODELS_DIR
+              value: "/models"
+            - name: SERVING_IMAGE_VERSION
+              value: "2.0.0"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 24    # 120s for slow environments
+
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+
+          volumeMounts:
+            - name: model-volume
+              mountPath: /models
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        # hostPath: points to the Kind node's /tmp/models directory
+        # Files are copied into the node via: kubectl cp models/... ai-mlops-control-plane:/tmp/models/
+        - name: model-source
+          hostPath:
+            path: /tmp/models
+            type: Directory
+        # emptyDir: shared between initContainer and main container
+        - name: model-volume
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+
+      terminationGracePeriodSeconds: 30

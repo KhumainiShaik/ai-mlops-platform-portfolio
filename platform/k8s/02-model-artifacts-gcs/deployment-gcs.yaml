@@ -1,0 +1,186 @@
+# Module 2: External Model Artifact and Metadata Contract
+# GCS variant — initContainer fetches artifact from Cloud Storage.
+#
+# Prerequisites:
+#   1. Upload the model:
+#      gsutil cp models/text-classifier/v1/model.joblib \
+#        gs://YOUR_BUCKET/models/text-classifier/v1/model.joblib
+#      gsutil cp models/text-classifier/v1/metadata.yaml \
+#        gs://YOUR_BUCKET/models/text-classifier/v1/metadata.yaml
+#
+#   2. Grant storage access to the GKE node service account or Workload Identity:
+#      gcloud storage buckets add-iam-policy-binding gs://YOUR_BUCKET \
+#        --member="serviceAccount:YOUR_KSA@YOUR_PROJECT.iam.gserviceaccount.com" \
+#        --role="roles/storage.objectViewer"
+#
+#   3. Push the image to Artifact Registry and update image: below.
+#
+# Apply:
+#   kubectl apply -f platform/k8s/02-model-artifacts-gcs/deployment-gcs.yaml
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-demo
+  labels:
+    name: ai-demo
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inference-api-ksa
+  namespace: ai-demo
+  annotations:
+    # Workload Identity annotation: bind to Google Service Account
+    # Format: GSA_NAME@PROJECT_ID.iam.gserviceaccount.com
+    # Update with your actual Google Service Account
+    iam.gke.io/gcp-service-account: inference-api@level-slate-494713-u5.iam.gserviceaccount.com
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-api
+  namespace: ai-demo
+  labels:
+    app: inference-api
+    version: "2.0.0"
+    module: 02-model-artifacts-gcs
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: inference-api
+  template:
+    metadata:
+      labels:
+        app: inference-api
+        version: "2.0.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+        prometheus.io/interval: "15s"
+    spec:
+      # ServiceAccount with Workload Identity binding to Google Service Account
+      # The GSA must have roles/storage.objectViewer on the model bucket
+      serviceAccountName: inference-api-ksa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      initContainers:
+        - name: fetch-model
+          # google/cloud-sdk:slim includes gsutil and is ~300MB.
+          # For production, build a custom fetch image with only gsutil and gcloud auth.
+          image: google/cloud-sdk:slim
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              echo "Fetching model artifact from GCS..."
+              echo "  Bucket path: gs://${MODEL_BUCKET}/${MODEL_GCS_PATH}/"
+              gsutil cp "gs://${MODEL_BUCKET}/${MODEL_GCS_PATH}/model.joblib" /models/model.joblib
+              gsutil cp "gs://${MODEL_BUCKET}/${MODEL_GCS_PATH}/metadata.yaml" /models/metadata.yaml
+              echo "Artifact fetched:"
+              ls -lh /models/
+              echo "SHA-256 of model.joblib:"
+              sha256sum /models/model.joblib
+              echo "initContainer complete."
+          env:
+            - name: MODEL_BUCKET
+              value: "ai-mlops-bucket-01"    # Replace with your GCS bucket name
+            - name: MODEL_GCS_PATH
+              value: "models/text-classifier/v1"
+          volumeMounts:
+            - name: model-volume
+              mountPath: /models
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+
+      containers:
+        - name: inference-api
+          # Artifact Registry URI: REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/IMAGE:TAG
+          # Build: docker build -t ai-inference-api:2.0.0 services/inference-api/
+          # Push:  docker tag ai-inference-api:2.0.0 europe-west2-docker.pkg.dev/level-slate-494713-u5/inference/ai-inference-api:2.0.0
+          #        docker push europe-west2-docker.pkg.dev/level-slate-494713-u5/inference/ai-inference-api:2.0.0
+          image: europe-west2-docker.pkg.dev/level-slate-494713-u5/inference/ai-inference-api:2.0.0
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: MODELS_DIR
+              value: "/models"
+            - name: SERVING_IMAGE_VERSION
+              value: "2.0.0"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 30    # 150s
+
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+
+          volumeMounts:
+            - name: model-volume
+              mountPath: /models
+              readOnly: true   # main container only reads; initContainer writes
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: model-volume
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+
+      terminationGracePeriodSeconds: 30

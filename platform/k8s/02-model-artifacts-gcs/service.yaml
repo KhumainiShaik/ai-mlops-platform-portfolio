@@ -1,0 +1,19 @@
+# Unchanged from Module 1 pattern. ClusterIP routes only to ready pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-api
+  namespace: ai-demo
+  labels:
+    app: inference-api
+    module: 02-model-artifacts-gcs
+spec:
+  type: ClusterIP
+  selector:
+    app: inference-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  sessionAffinity: None
