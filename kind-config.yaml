@@ -1,0 +1,25 @@
+# Kind cluster configuration for Module 2: Local development with hostPath mounts.
+#
+# The {{HOST_PATH}} placeholder is replaced by the Makefile's HOST_PATH variable.
+# 
+# USAGE:
+#   macOS/Linux (default):
+#     make k8s-local
+#     (uses $(pwd)/models/text-classifier/v1)
+#
+#   Windows with Docker Desktop:
+#     make k8s-local HOST_PATH="C:\Users\...\models\text-classifier\v1"
+#
+#   Windows with WSL:
+#     make k8s-local HOST_PATH="/mnt/c/Users/.../models/text-classifier/v1"
+#
+
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: ai-mlops
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: {{HOST_PATH}}
+        containerPath: /tmp/models
+        readOnly: true

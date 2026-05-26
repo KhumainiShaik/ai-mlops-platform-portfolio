@@ -1,0 +1,41 @@
+# The metadata contract for model version v1.
+# This file travels with model.joblib and is validated by artifact_loader.py
+# before the serving process marks itself ready.
+#
+# sha256: generate after creating model.joblib
+#   shasum -a 256 models/text-classifier/v1/model.joblib
+#   python -c "import hashlib; print(hashlib.sha256(open('models/text-classifier/v1/model.joblib','rb').read()).hexdigest())"
+
+model_name: text-classifier
+model_version: v1
+framework: sklearn
+artifact: model.joblib
+
+# Input and output shape — used for documentation and future validation
+input_contract:
+  text:
+    type: string
+    max_length: 2048
+
+output_contract:
+  label:
+    type: string
+    values: [positive, neutral]
+  confidence:
+    type: float
+    range: [0.0, 1.0]
+  model_version:
+    type: string
+
+# Artifact integrity — replace this placeholder after running create_fake_model.py
+# The loader skips checksum validation if this is the placeholder value,
+# so local development works before the real hash is known.
+sha256: 0e337831fe4222557c8b69d354d0d3655bba12ead93f25cbfb7df78552091b88
+
+# Provenance
+created_by: AbdulKhumaini
+created_at: "2026-05-21T00:00:00Z"
+
+# Compatibility — the serving image must be at or above this version
+# to guarantee correct deserialization. Enforced by artifact_loader.
+min_serving_image_version: "0.2.0"
