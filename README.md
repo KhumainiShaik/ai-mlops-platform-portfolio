@@ -6,8 +6,7 @@ Concise module overview and architecture only. Detailed steps live in the module
 
 **Context**: Establishes the runtime contract so Kubernetes only routes traffic after the model is ready. `/healthz` (process alive) and `/readyz` (model ready) are separated to prevent early traffic.
 
-**Architecture**: [docs/architecture/01-inference-readiness.mmd](docs/architecture/01-inference-readiness.mmd)
-
+**Architecture**:
 ```mermaid
 flowchart LR
     Client["Client<br/>(curl or app)"]
@@ -48,13 +47,21 @@ flowchart LR
     ModelLoad -->|sets ready=true| Model
     Predict -->|requires ready model| Model
     Prometheus -->|scrapes| Metrics
+
+    style SVC fill:#4c6ef5,color:#fff,stroke:#243b8f
+    style Pod fill:#339af0,color:#fff,stroke:#155e91
+    style Health fill:#51cf66,color:#102a12,stroke:#2f9e44
+    style Ready fill:#ff922b,color:#2b1600,stroke:#e8590c
+    style ModelLoad fill:#ffe066,color:#332600,stroke:#fab005
+    style Metrics fill:#e9ecef,color:#111,stroke:#868e96
+
 ```
 
 ## Module 2: External Model Artifact and Metadata Contract
 
 **Context**: Separates the app image from model artifacts. An initContainer fetches the model from GCS, the API validates checksum + metadata before readiness, and bad artifacts fail closed.
 
-**Architecture**: [docs/architecture/02-model-artifacts-gcs.mmd](docs/architecture/02-model-artifacts-gcs.mmd)
+**Architecture**:
 
 ```mermaid
 flowchart LR
@@ -80,6 +87,14 @@ flowchart LR
     App --> Ready
     App --> Predict
     App --> Metrics
+
+    style SVC fill:#4c6ef5,color:#fff,stroke:#243b8f
+    style Pod fill:#339af0,color:#fff,stroke:#155e91
+    style Health fill:#51cf66,color:#102a12,stroke:#2f9e44
+    style Ready fill:#ff922b,color:#2b1600,stroke:#e8590c
+    style ModelLoad fill:#ffe066,color:#332600,stroke:#fab005
+    style Metrics fill:#e9ecef,color:#111,stroke:#868e96
+
 ```
 
 ## Module 3: Helmized Deployment Contract (placeholder)
